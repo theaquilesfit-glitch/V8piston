@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 
@@ -736,6 +736,8 @@ export default function HomePage() {
 
   const [guestBookingAllowed, setGuestBookingAllowed] = useState(false);
   const [bookingGateService, setBookingGateService] = useState<CatalogItem | null>(null);
+  const bookingGateServiceRef = useRef<CatalogItem | null>(null);
+  bookingGateServiceRef.current = bookingGateService;
 
   const [logoError, setLogoError] = useState(false);
   const [activeTab, setActiveTab] = useState<MainTab>('servicios');
@@ -859,16 +861,30 @@ export default function HomePage() {
 
   useEffect(() => {
     let active = true;
+
     const init = async () => {
-      const { data } = await supabase.auth.getSession();
-      if (!active) return;
-      const currentUser = data.session?.user ?? null;
-      setUser(currentUser);
-      setAuthLoading(false);
-      await loadCatalog();
-      await loadBookings(currentUser);
-      await loadOrders(currentUser);
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (!active) return;
+        const currentUser = data.session?.user ?? null;
+        setUser(currentUser);
+        await Promise.allSettled([
+          loadCatalog(),
+          loadBookings(currentUser),
+          loadOrders(currentUser),
+        ]);
+      } catch (err) {
+        if (!active) return;
+        setCatalogNotice(
+          err instanceof Error
+            ? `Error al iniciar sesión/datos: ${err.message}`
+            : 'Error al iniciar datos.'
+        );
+      } finally {
+        if (active) setAuthLoading(false);
+      }
     };
+
     init();
 
     const { data: listener } = supabase.auth.onAuthStateChange(async (_event, session) => {
@@ -876,15 +892,16 @@ export default function HomePage() {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
       setOauthLoading(null);
+
       if (currentUser) {
         setAuthModalOpen(false);
         setGuestBookingAllowed(false);
-        if (bookingGateService) {
-          setBookingService(bookingGateService);
+        const pendingService = bookingGateServiceRef.current;
+        if (pendingService) {
+          setBookingService(pendingService);
           setBookingGateService(null);
         }
-        await loadBookings(currentUser);
-        await loadOrders(currentUser);
+        await Promise.allSettled([loadBookings(currentUser), loadOrders(currentUser)]);
       } else {
         setBookings((prev) => prev.filter((b) => b.is_guest));
         setOrders([]);
@@ -895,7 +912,7 @@ export default function HomePage() {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, [bookingGateService]);
+  }, []);
 
   const query = searchInput.trim().toLowerCase();
   const matches = (item: CatalogItem) =>
@@ -1362,7 +1379,6 @@ export default function HomePage() {
     >
       <header className="sticky top-0 z-30 border-b border-neutral-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto max-w-6xl px-3.5 py-2.5 sm:px-4 sm:py-3.5">
-          {/* Fila principal: Logo + Carrito/Entrar */}
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -1417,7 +1433,6 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Fila de navegación táctil con scroll horizontal en móvil */}
           <nav
             aria-label="Secciones principales"
             className="-mx-3.5 mt-2.5 flex items-center gap-1.5 overflow-x-auto px-3.5 pb-0.5 sm:mx-0 sm:mt-3 sm:flex-wrap sm:px-0"
@@ -1463,7 +1478,7 @@ export default function HomePage() {
                   activeTab === 'pedidos'
                     ? 'bg-neutral-950 text-white'
                     : 'border border-neutral-200/80 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 sm:border-transparent sm:bg-transparent'
-                }`}
+              }`}
               >
                 Pedidos ({orders.length})
               </button>
@@ -2061,7 +2076,6 @@ export default function HomePage() {
         </div>
       </footer>
 
-      {/* Widget flotante: Chat + WhatsApp */}
       <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5 sm:bottom-5 sm:right-5 sm:gap-3">
         {aiOpen && (
           <div className="w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-2xl">
